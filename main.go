@@ -16,7 +16,7 @@ import (
 )
 
 // 请根据实际把路径替换为你的 ffmpeg 可执行路径（或保持 "ffmpeg" 以使用 PATH 中的版本）
-const ffmpegPath = "D:\\Project\\Go Project\\awesomeProject1\\av1\\bin\\ffmpeg.exe"
+const ffmpegPath = "ffmpeg"
 
 // Job 表示一个转换任务
 type Job struct {
@@ -31,6 +31,7 @@ var (
 	quality        int
 	timeoutPerFile time.Duration
 	retries        int
+	logging        bool
 )
 
 func init() {
@@ -39,6 +40,7 @@ func init() {
 	flag.IntVar(&quality, "q", 95, "WebP 质量参数 (0-100, 较高=更好质量)")
 	flag.DurationVar(&timeoutPerFile, "timeout", 30*time.Minute, "单文件超时时间")
 	flag.IntVar(&retries, "retries", 1, "失败重试次数")
+	flag.BoolVar(&logging, "logging", false, "是否记录转换日志")
 }
 
 func main() {
@@ -157,7 +159,6 @@ func processOne(job Job) error {
 	ext := filepath.Ext(job.Dst)
 	baseNoExt := strings.TrimSuffix(job.Dst, ext)
 	tmp := baseNoExt + ".tmp" + ext
-	logf := tmp + ".log"
 
 	// 如果目标已存在且非 0 字节则直接跳过
 	if fi, err := os.Stat(job.Dst); err == nil && fi.Size() > 0 {
@@ -200,22 +201,25 @@ func processOne(job Job) error {
 	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
 
 	// 将 ffmpeg 的 stdout/stderr 写到 log 文件，避免 CombinedOutput 导致内存问题
-	lf, err := os.Create(logf)
-	if err != nil {
-		return fmt.Errorf("无法创建日志文件: %v", err)
+	if logging {
+		logf := tmp + ".log"
+		lf, err := os.Create(logf)
+		if err != nil {
+			return fmt.Errorf("无法创建日志文件: %v", err)
+		}
+		defer lf.Close()
+		cmd.Stdout = lf
+		cmd.Stderr = lf
 	}
-	defer lf.Close()
-	cmd.Stdout = lf
-	cmd.Stderr = lf
 
 	start := time.Now()
-	if err = cmd.Run(); err != nil {
+	if err := cmd.Run(); err != nil {
 		_ = os.Remove(tmp)
 		// 返回时包含日志路径，便于你查看具体错误
-		return fmt.Errorf("ffmpeg 执行失败: %v (日志: %s)", err, logf)
+		return fmt.Errorf("ffmpeg 执行失败: %v", err)
 	}
 	// 原子重命名
-	if err = os.Rename(tmp, job.Dst); err != nil {
+	if err := os.Rename(tmp, job.Dst); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("重命名失败: %v", err)
 	}
